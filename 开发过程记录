@@ -1,0 +1,162 @@
+# Python RAG 系统 - 开发过程记录
+
+---
+
+## 第一阶段：项目脚手架搭建（Day 1）
+
+### 一、阶段目标
+完成 Python RAG 系统的基础项目脚手架搭建，包括目录结构、依赖管理、配置层、通用工具层、API 层骨架、ORM 模型、数据库迁移配置、Docker 基础设施配置等。
+
+### 二、完成内容
+
+#### 1. 项目目录结构
+按照架构文档要求，创建了完整的项目目录结构：
+
+```
+ragent-python/
+├── pyproject.toml                    # 项目元数据、依赖管理
+├── Makefile                          # 常用命令快捷入口
+├── .env.example                      # 环境变量模板
+├── .gitignore
+├── alembic/                          # 数据库迁移
+│   ├── alembic.ini
+│   ├── env.py
+│   ├── script.py.mako
+│   └── versions/
+├── deploy/                           # 部署相关
+│   ├── docker-compose.yaml           # 本地开发环境
+│   └── Dockerfile                    # 主服务镜像
+├── docs/                             # 项目文档
+├── scripts/                          # 运维/初始化脚本
+└── src/
+    └── ragent/
+        ├── __init__.py
+        ├── main.py                   # FastAPI 应用入口
+        ├── core/                     # 核心领域层
+        │   ├── rewrite/              # 问题重写与拆分
+        │   ├── intent/               # 意图识别与引导
+        │   ├── retrieve/             # 多路检索引擎
+        │   ├── memory/               # 会话记忆管理
+        │   ├── prompt/               # Prompt 模板管理
+        │   ├── mcp/                  # MCP 工具集成
+        │   ├── base.py               # 核心协议类
+        │   └── protocols.py          # 协议导出
+        ├── infra/                    # 基础设施层
+        │   ├── llm/                  # LLM 模型调用
+        │   ├── embedding/            # Embedding 服务
+        │   ├── rerank/               # Rerank 服务
+        │   ├── vector/               # 向量数据库
+        │   ├── storage/              # 对象存储
+        │   ├── mq/                   # 消息队列
+        │   └── cache/                # 缓存
+        ├── ingestion/                # 文档入库流水线
+        ├── orchestrator/             # RAG 对话编排
+        ├── api/                      # API 层
+        ├── models/                   # 数据模型层
+        ├── schemas/                  # 请求/响应 Schema
+        ├── config/                   # 配置层
+        └── common/                   # 通用工具
+```
+
+#### 2. 依赖管理（pyproject.toml）
+- 使用 `hatchling` 作为构建后端
+- 核心依赖：FastAPI、SQLAlchemy 2.0、Pydantic v2、asyncpg、Redis、httpx、Jinja2、Celery、pymilvus 等
+- 开发依赖：pytest、ruff、mypy、pre-commit
+- 配置了 ruff、mypy、pytest 的工具选项
+
+#### 3. 配置层（config/）
+- **settings.py**: 使用 Pydantic Settings 管理所有环境变量，支持 .env 文件自动加载
+- **database.py**: 配置 SQLAlchemy 异步引擎，包含连接池配置和会话管理
+- **logging.py**: 使用 structlog 配置结构化日志，支持 JSON 输出
+
+#### 4. 通用工具层（common/）
+- **errors.py**: 完整的错误码体系（RAG_1xxx ~ RAG_9xxx），自定义异常类
+- **response.py**: 统一 API 响应体，支持泛型和分页响应
+- **context.py**: 使用 contextvars 实现用户上下文和 Trace 上下文的协程透传
+- **idgen.py**: Snowflake 分布式 ID 生成器实现
+
+#### 5. API 层（api/）
+- **router.py**: 统一路由注册，支持 API 前缀配置
+- **chat.py**: 对话接口骨架（含同步和流式端点）
+- **knowledge.py / ingestion.py / intent.py / trace.py**: 各模块路由骨架
+- **deps.py**: 依赖注入（数据库会话、用户认证）
+
+#### 6. Schema 层（schemas/）
+- **chat.py**: ChatRequest、ChatResponse
+- **knowledge.py**: KnowledgeBaseCreate/Update/Response
+- **ingestion.py**: IngestionRequest、IngestionStatus
+- **intent.py**: IntentTreeCreate、IntentTreeResponse
+- **trace.py**: TraceResponse、TraceNodeResponse
+- **common.py**: PageRequest、PageResponse 分页模型
+
+#### 7. ORM 模型层（models/）
+- **base.py**: SQLAlchemy DeclarativeBase
+- **user.py**: 用户模型
+- **conversation.py**: 会话和消息模型
+- **knowledge.py**: 知识库和文档模型
+- **intent.py**: 意图树节点模型
+- **ingestion.py**: 入库任务模型
+- **trace.py**: 链路追踪记录模型
+
+#### 8. 数据库迁移（alembic/）
+- 配置 alembic.ini，支持异步 PostgreSQL
+- env.py 自动从 settings 读取数据库 URL
+- script.py.mako 迁移模板
+
+#### 9. Docker 基础设施（deploy/）
+- **docker-compose.yaml**: PostgreSQL 15、Redis 7、Milvus 2.3、MinIO
+- 所有服务配置健康检查和数据卷持久化
+- **Dockerfile**: Python 3.11-slim 基础镜像
+
+#### 10. Makefile 快捷命令
+- `make install`: 安装依赖
+- `make dev`: 启动开发服务器
+- `make test`: 运行测试
+- `make lint/format`: 代码检查与格式化
+- `make migrate`: 数据库迁移
+- `make docker-up/down`: 基础设施启停
+
+### 三、重点与难点
+
+#### 重点
+1. **分层架构清晰**: 严格按照 API → Orchestrator → Core → Infra 的依赖方向设计
+2. **Protocol 协议模式**: 所有基础设施接口使用 Python Protocol 定义，便于后续替换实现
+3. **异步优先**: 全链路使用 asyncio，数据库使用 asyncpg，HTTP 使用 httpx
+4. **配置集中管理**: Pydantic Settings 统一管理所有配置项
+
+#### 难点
+1. **SQLAlchemy 异步支持**: 需要使用 `create_async_engine` 和 `async_sessionmaker`，与同步 API 有差异
+2. **contextvars 上下文透传**: 在协程环境中正确传递用户和 Trace 上下文，避免上下文污染
+3. **Snowflake ID 生成器线程安全**: 使用 threading.Lock 保证并发安全
+
+### 四、技术决策
+
+| 决策点 | 选择 | 原因 |
+|--------|------|------|
+| 包管理 | uv + hatchling | 快速依赖解析，现代 Python 打包标准 |
+| Web 框架 | FastAPI | 异步原生、自动 OpenAPI 文档、类型安全 |
+| ORM | SQLAlchemy 2.0 | 成熟的异步支持、灵活的查询构建 |
+| 日志 | structlog | 结构化日志、支持 JSON 输出、易于集成 |
+| 配置 | Pydantic Settings | 类型安全、自动环境变量解析 |
+
+### 五、下一步计划（Day 2）
+- 实现 LLM 模型调用层（OpenAI 兼容客户端）
+- 实现三态熔断器
+- 实现模型路由与降级机制
+- 实现 Embedding 服务
+
+### 六、验证结果
+- 依赖安装：成功安装 124 个包
+- 服务启动：`uv run uvicorn ragent.main:app --host 0.0.0.0 --port 8000` 启动成功
+- 健康检查：`curl http://localhost:8000/health` 返回 `{"status":"ok","version":"0.1.0"}`
+- OpenAPI 文档：访问 http://localhost:8000/docs 可查看自动生成的 API 文档
+
+### 七、注意事项
+1. 首次运行需要执行 `make docker-up` 启动基础设施
+2. 复制 `.env.example` 为 `.env` 并配置实际的 API Key
+3. 执行 `make migrate` 初始化数据库表
+4. 使用 `make dev` 启动开发服务器，访问 http://localhost:8000/docs 查看 API 文档
+
+---
+
+*记录时间：2026-04-21*

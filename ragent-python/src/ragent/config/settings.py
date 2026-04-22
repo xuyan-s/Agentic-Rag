@@ -57,14 +57,16 @@ class Settings(BaseSettings):
     milvus_collection_name: str = "ragent_chunks"
 
     # ===== LLM 主模型配置 =====
-    llm_primary_model: str = "qwen-turbo"
+    llm_primary_model: str = "MiniMax-M2.5"
     llm_primary_api_key: str = ""
-    llm_primary_base_url: str = ""
+    llm_primary_base_url: str = "https://api.minimaxi.com/anthropic"
+    llm_primary_provider: str = "anthropic"  # anthropic / openai / ollama
 
     # ===== LLM 备用模型配置（降级链） =====
     llm_fallback_model: str = "qwen-plus"
     llm_fallback_api_key: str = ""
     llm_fallback_base_url: str = ""
+    llm_fallback_provider: str = "openai"
 
     # ===== Ollama 本地模型配置（开发环境） =====
     ollama_base_url: str = "http://localhost:11434"

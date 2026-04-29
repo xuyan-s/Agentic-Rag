@@ -104,6 +104,12 @@ class Settings(BaseSettings):
     memory_window_size: int = 4  # 滑动窗口大小（对话轮数）
     memory_summary_ttl: int = 1800  # 摘要缓存过期时间（秒）
 
+    # ===== 文档入库配置 =====
+    ingestion_chunk_strategy: str = "paragraph"  # paragraph / sentence / token / fixed
+    ingestion_chunk_size: int = 500  # 每块大小（字符数或 token 数）
+    ingestion_chunk_overlap: int = 50  # 块之间重叠大小
+    ingestion_supported_types: list[str] = ["pdf", "docx", "txt", "md", "markdown"]
+
     # ===== 日志配置 =====
     log_level: str = "DEBUG"
     log_format: str = "json"  # json / console

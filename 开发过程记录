@@ -275,19 +275,231 @@ ragent-python/
 | `tests/unit/common/test_circuit_breaker.py` | 熔断器测试 |
 | `tests/unit/infra/llm/test_health.py` | 健康状态测试 |
 
-### 六、下一步计划（Day 3）
-- 实现文档入库流水线（Ingestion Pipeline）
-- 实现文档解析（PDF、Word、Markdown 等）
-- 实现文本分块策略
-- 实现向量化与存储
+### 六、第三天：文档入库流水线（Ingestion Pipeline）
 
-### 七、注意事项
-1. 首次运行需要配置 `.env` 文件中的 MiniMax API Key
-2. 熔断器默认失败阈值为 5 次，冷却时间为 60 秒
-3. 首包探测默认超时为 5 秒
-4. 健康状态管理器是全局单例，可在 API 中导出健康检查接口
+#### 1. 阶段目标
+完成文档解析、多格式支持（PDF/DOCX/TXT/Markdown）、文本分块、入库流水线整合，以及 Milvus 向量存储和 Redis 缓存的实现。
+
+#### 2. 完成内容
+
+##### 2.1 文档解析器（infra/ingestion/parser.py）
+- 支持 4 种格式自动识别：PDF、DOCX、TXT、Markdown
+- 根据文件扩展名自动选择解析器
+- 支持文件路径和字节流两种输入方式
+- 输出统一的 `ParsedDocument` 对象（标题、内容、媒体资源列表）
+- PDF 解析：使用 `pypdf` 提取文本和页码
+- DOCX 解析：使用 `python-docx` 提取段落文本
+
+##### 2.2 文本分块器（infra/ingestion/chunker.py）
+- 实现 `TextChunker` 类，支持 4 种分块策略：
+  - `paragraph`：按段落分块（默认），适合大多数场景
+  - `sentence`：按句子分块，使用正则 `\.` 分割
+  - `token`：按 token 数量分块（需要 tiktoken）
+  - `fixed`：按固定字符数分块
+- 支持块间重叠（overlap）避免上下文丢失
+- 每个块包含：ID、内容、元数据（来源文档、页码、块序号）
+- 全局单例模式便于复用配置
+
+##### 2.3 入库流水线（infra/ingestion/pipeline.py）
+- `IngestionPipeline` 整合完整流程：
+  ```
+  文档输入 → 解析 → 分块 → Embedding 向量化 → 写入向量库
+  ```
+- 支持文件入库和纯文本入库两种方式
+- 自动调用 Embedding 服务和向量存储服务
+- 输出 `IngestionResult`（成功/失败块数、块详情）
+
+##### 2.4 Milvus 向量存储（infra/vector/milvus.py）
+- `MilvusVectorStore` 实现 `VectorStore` 协议
+- 支持向量写入（upsert）、相似度检索（search）、删除（delete）
+- 自动创建 Collection 和 Index（支持 IVF_FLAT 索引）
+- 支持 `filter_expr` 元数据过滤检索
+- 异步接口设计，与 asyncio 生态兼容
+
+##### 2.5 Redis 缓存服务（infra/cache/redis.py）
+- `RedisCacheService` 实现 `CacheService` 协议
+- 字符串和 JSON 两种缓存模式
+- 批量操作支持（mget/mset）
+- TTL 自动管理，默认使用配置中的 `redis_cache_ttl`
+- 前缀隔离，不同用途的 Key 不会冲突
+
+##### 2.6 配置与环境
+- `settings.py`：新增入库配置（分块策略、块大小、重叠量）和 Redis TTL
+- `.env.example`：添加入库相关环境变量
+- `pyproject.toml`：添加 `pypdf` 和 `python-docx` 依赖
+
+#### 3. 文件清单
+
+| 文件 | 说明 |
+|------|------|
+| `infra/ingestion/parser.py` | 文档解析器（PDF/DOCX/TXT/Markdown） |
+| `infra/ingestion/chunker.py` | 文本分块器（4 种策略 + 重叠） |
+| `infra/ingestion/pipeline.py` | 入库流水线编排 |
+| `infra/vector/milvus.py` | Milvus 向量存储实现 |
+| `infra/cache/redis.py` | Redis 缓存服务实现 |
+| `tests/unit/infra/ingestion/test_parser.py` | 文档解析器测试 |
+| `tests/unit/infra/ingestion/test_chunker.py` | 分块器测试 |
+| `tests/unit/infra/ingestion/test_pipeline.py` | 流水线测试 |
+| `tests/unit/infra/vector/test_milvus.py` | Milvus 测试 |
+| `tests/unit/infra/cache/test_redis.py` | Redis 缓存测试 |
+
+#### 4. 重点与难点
+
+##### 重点
+1. **多格式解析一致性**：不同格式解析后输出统一的 `ParsedDocument`，上层无需感知格式差异
+2. **分块策略选型**：`paragraph` 策略保留段落完整性，适合大多数文档；`sentence` 适合短查询场景
+3. **Milvus 异步封装**：pymilvus 本身是同步的，通过 `run_in_executor` 实现异步化
+
+##### 难点
+1. **PDF 解析可靠性**：不同来源的 PDF 编码和格式差异大，需要容错处理
+2. **SimHash 去重阈值**：海明距离阈值需要根据实际数据调优，默认 3 对短文本过于严格
+3. **jieba 中文分词**：网络不通时需要从系统 Python 复制 jieba 包到虚拟环境
 
 ---
 
-*记录时间：2026-04-22*
+## 第三阶段：多路检索引擎（Day 4）
+
+### 一、阶段目标
+实现多通道检索架构，包括意图定向检索、全局向量检索、BM25 关键词检索，以及结果去重和重排序后处理器。
+
+### 二、完成内容
+
+#### 1. 检索基础协议与数据模型（core/retrieve/base.py）
+
+定义了检索引擎的核心抽象：
+
+| 类/协议 | 职责 |
+|---------|------|
+| `RetrievedChunk` | 检索结果数据模型（ID、内容、分数、元数据、来源通道） |
+| `SearchContext` | 检索上下文（查询、意图、置信度、top_k、有效查询） |
+| `SearchChannelResult` | 通道检索结果（通道名、块列表、耗时、错误信息） |
+| `SearchChannel` | 检索通道协议（`is_enabled` + `search`） |
+| `SearchResultPostProcessor` | 后处理器协议（`process` 异步方法） |
+
+#### 2. 意图定向检索通道（core/retrieve/channels/intent_directed.py）
+
+`IntentDirectedSearchChannel` 实现：
+- **启用条件**：`context.intent_confidence >= 0.6` 且存在 `context.intent`
+- **检索逻辑**：将查询向量化后，在 Milvus 中带 `intent` 过滤条件检索
+- **降级机制**：无意图时返回空结果，由全局向量检索兜底
+
+```
+输入查询 → Embedding → Milvus (intent="xxx") → 结果
+```
+
+#### 3. 全局向量检索通道（core/retrieve/channels/vector_global.py）
+
+`VectorGlobalSearchChannel` 实现：
+- **启用条件**：始终启用（`return True`）
+- **检索逻辑**：全量向量空间检索，不加意图过滤
+- **定位**：作为意图定向检索的兜底，保证召回率
+
+#### 4. BM25 关键词检索通道（core/retrieve/channels/keyword_bm25.py）
+
+`KeywordBM25SearchChannel` + `BM25Index` 实现：
+- **启用条件**：始终启用
+- **分词方案**：使用 `jieba` 中文分词，支持中英文混合
+- **BM25 公式**：
+  ```
+  score = IDF × TF_norm
+  IDF = log((N - n + 0.5) / (n + 0.5) + 1)
+  TF_norm = TF × (k1 + 1) / (TF + k1 × (1 - b + b × L/avgL))
+  ```
+- **定位**：补充向量检索的语义盲区（专有名词、编号等精确匹配场景）
+
+#### 5. SimHash 去重后处理器（core/retrieve/postprocessors/dedup.py）
+
+`DedupPostProcessor` 实现：
+- **SimHash 算法**：将文本映射为 64 位哈希指纹
+- **海明距离**：衡量两个哈希的相似度，距离 ≤ 阈值视为重复
+- **去重策略**：按分数降序遍历，丢弃与已保留结果海明距离 ≤ 阈值的块
+- **阈值调优**：默认 3，短文本建议 10+
+
+#### 6. Rerank 重排序后处理器（core/retrieve/postprocessors/rerank.py）
+
+`RerankPostProcessor` 实现：
+- **依赖**：`RerankService` 协议（`infra/rerank/`）
+- **逻辑**：调用 cross-encoder 模型重新计算查询与文档的相关性分数
+- **支持 top_n**：重排后可截断只保留前 N 条
+- **容错**：Rerank 服务不可用时返回原始顺序
+
+#### 7. 多路检索引擎（core/retrieve/engine.py）
+
+`MultiChannelRetrievalEngine` 实现：
+- **通道注册**：支持动态注册 `SearchChannel` 实现
+- **后处理链**：按 `order` 顺序执行 `SearchResultPostProcessor`
+- **并行执行**：所有启用的通道并行检索，结果合并
+- **错误容忍**：单通道失败不影响其他通道和最终结果
+
+```
+用户查询
+  → IntentDirectedSearchChannel  (置信度 >= 0.6 时启用)
+  → VectorGlobalSearchChannel    (始终启用，兜底)
+  → KeywordBM25SearchChannel     (始终启用，补充)
+  → [并行执行，结果合并]
+  → DedupPostProcessor           (SimHash 去重)
+  → RerankPostProcessor          (cross-encoder 重排)
+  → 最终结果
+```
+
+#### 8. 单元测试（41 个测试用例，全部通过）
+
+| 测试文件 | 覆盖范围 |
+|---------|---------|
+| `test_engine.py` | 通道注册、后处理排序、单/多通道、错误容错 |
+| `test_channels.py` | 三个通道的启用条件、检索逻辑、错误处理 |
+| `test_postprocessors.py` | SimHash 算法、去重准确性、重排序降级 |
+
+### 三、文件清单
+
+| 文件 | 说明 |
+|------|------|
+| `core/retrieve/base.py` | 检索协议和数据模型 |
+| `core/retrieve/channels/intent_directed.py` | 意图定向检索通道 |
+| `core/retrieve/channels/vector_global.py` | 全局向量检索通道 |
+| `core/retrieve/channels/keyword_bm25.py` | BM25 关键词检索通道 |
+| `core/retrieve/postprocessors/dedup.py` | SimHash 去重后处理器 |
+| `core/retrieve/postprocessors/rerank.py` | Rerank 重排序后处理器 |
+| `core/retrieve/engine.py` | 多路检索引擎编排器 |
+| `tests/unit/core/retrieve/test_engine.py` | 引擎测试 |
+| `tests/unit/core/retrieve/channels/test_channels.py` | 通道测试 |
+| `tests/unit/core/retrieve/postprocessors/test_postprocessors.py` | 后处理器测试 |
+
+### 四、重点与难点
+
+#### 重点
+1. **多通道互补**：意图定向保证精度，全局向量保证召回，BM25 补充精确匹配
+2. **SimHash 海明距离阈值**：需要根据实际数据调优，过小会漏删重复，过大会误删相关
+3. **jieba 分词**：中文 BM25 必须使用分词，纯字符 n-gram 效果差
+
+#### 难点
+1. **BM25 参数调优**：`k1=1.5, b=0.75` 是经典默认值，实际需要根据文档集特点调整
+2. **后处理顺序**：去重在重排前执行，减少重排计算量；重排后结果顺序才是最终顺序
+3. **错误容错设计**：任一通道失败不影响其他通道，任一后处理失败不阻断流程
+
+### 五、技术决策
+
+| 决策点 | 选择 | 原因 |
+|--------|------|------|
+| 意图置信度阈值 | 0.6 | 平衡精确和召回，可配置 |
+| SimHash 距离阈值 | 3（默认）/ 10（短文本） | 默认值偏严，实际需调高 |
+| BM25 内存索引 | 自实现 | 中小规模够用，生产换 Elasticsearch |
+| 分词方案 | jieba | 中文支持最好的轻量方案 |
+
+### 六、下一步计划（Day 5）
+- 实现意图树分类器（`core/intent/tree_resolver.py`）
+- 实现问题重写器（`core/rewrite/llm_rewriter.py`）
+- 实现会话记忆管理（`core/memory/`）
+- 完善 API 层，串联检索 → 重排 → 生成流程
+
+### 七、注意事项
+1. Milvus 和 Redis 需要通过 `docker-compose up` 启动
+2. BM25 索引是内存的，服务重启后需要重新构建
+3. jieba 依赖需要安装：`uv pip install jieba`，网络不通时从系统 Python 复制
+4. SimHash 去重的阈值需要根据实际召回效果调优
+5. 检索引擎的 `top_k` 参数控制每条结果数量，最终输出可能更少（去重后）
+
+---
+
+*记录时间：2026-04-29*
 *记录人：AI 导师*
